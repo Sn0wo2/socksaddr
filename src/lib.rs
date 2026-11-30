@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 use std::fmt;
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV4, SocketAddrV6};
+use std::net::SocketAddr;
 
 mod utils;
 
@@ -16,9 +16,8 @@ pub enum ParseError {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[allow(clippy::exhaustive_enums)]
 pub enum SocksAddr {
-    V4(SocketAddrV4),
+    Ip(SocketAddr),
     Domain(String, u16),
-    V6(SocketAddrV6),
 }
 
 impl SocksAddr {
@@ -32,94 +31,68 @@ impl SocksAddr {
 
     pub fn host(&self) -> Cow<'_, str> {
         match self {
-            Self::V4(addr) => Cow::Owned(addr.ip().to_string()),
+            Self::Ip(addr) => Cow::Owned(addr.ip().to_string()),
             Self::Domain(domain, _) => Cow::Borrowed(domain),
-            Self::V6(addr) => Cow::Owned(addr.ip().to_string()),
         }
     }
 
     pub const fn port(&self) -> u16 {
         match self {
-            Self::V4(addr) => addr.port(),
+            Self::Ip(addr) => addr.port(),
             Self::Domain(_, port) => *port,
-            Self::V6(addr) => addr.port(),
         }
     }
 
     pub fn is_routable(&self) -> bool {
         self.port() != 0
             && match self {
-                Self::V4(_) | Self::V6(_) => true,
+                Self::Ip(_) => true,
                 Self::Domain(host, _) => {
-                    host.strip_suffix('.').unwrap_or(host).len() <= 254
-                        && host
-                            .strip_suffix('.')
-                            .unwrap_or(host)
-                            .as_bytes()
-                            .split(|byte| *byte == b'.')
-                            .all(|label| {
-                                label.len() <= 63
-                                    && label.first().is_some_and(u8::is_ascii_alphanumeric)
-                                    && label.last().is_some_and(u8::is_ascii_alphanumeric)
-                                    && label
-                                        .iter()
-                                        .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
-                            })
+                    hostname_validator::is_valid(host.strip_suffix('.').unwrap_or(host))
                 }
             }
     }
 
     fn parse(buf: &[u8], socks: bool) -> Result<(Self, usize), ParseError> {
-        let mut remaining = buf;
-        let mut port = if socks {
-            0
-        } else {
-            u16::from_be_bytes(utils::take(&mut remaining)?)
+        let mut rest = buf;
+        let xray_port = (!socks).then(|| utils::take(&mut rest)).transpose()?;
+        let port = |rest: &mut &[u8]| {
+            xray_port
+                .map_or_else(|| utils::take(rest), Ok)
+                .map(u16::from_be_bytes)
         };
-        let mut addr = match (socks, utils::take(&mut remaining)?) {
-            (_, [1]) => Self::V4(SocketAddrV4::new(
-                Ipv4Addr::from(utils::take::<4>(&mut remaining)?),
-                port,
+        let addr = match (socks, utils::take(&mut rest)?) {
+            (_, [1]) => Self::Ip(SocketAddr::new(
+                utils::take::<4>(&mut rest)?.into(),
+                port(&mut rest)?,
             )),
             (true, [3]) | (false, [2]) => {
-                let [len] = utils::take(&mut remaining)?;
+                let [len] = utils::take(&mut rest)?;
                 Self::Domain(
-                    std::str::from_utf8(
-                        remaining
-                            .split_off(..usize::from(len))
+                    str::from_utf8(
+                        rest.split_off(..usize::from(len))
                             .ok_or(ParseError::Truncated)?,
                     )
                     .map_err(|_| ParseError::Invalid("invalid domain encoding"))?
                     .to_owned(),
-                    port,
+                    port(&mut rest)?,
                 )
             }
-            (true, [4]) | (false, [3]) => Self::V6(SocketAddrV6::new(
-                Ipv6Addr::from(utils::take::<16>(&mut remaining)?),
-                port,
-                0,
-                0,
+            (true, [4]) | (false, [3]) => Self::Ip(SocketAddr::new(
+                utils::take::<16>(&mut rest)?.into(),
+                port(&mut rest)?,
             )),
             _ => return Err(ParseError::Invalid("invalid address family")),
         };
-        if socks {
-            port = u16::from_be_bytes(utils::take(&mut remaining)?);
-            match &mut addr {
-                Self::V4(addr) => addr.set_port(port),
-                Self::Domain(_, addr_port) => *addr_port = port,
-                Self::V6(addr) => addr.set_port(port),
-            }
-        }
-        Ok((addr, buf.len() - remaining.len()))
+        Ok((addr, buf.len() - rest.len()))
     }
 }
 
 impl fmt::Display for SocksAddr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::V4(addr) => write!(f, "{}:{}", addr.ip(), addr.port()),
+            Self::Ip(addr) => write!(f, "{addr}"),
             Self::Domain(host, port) => write!(f, "{host}:{port}"),
-            Self::V6(addr) => write!(f, "{}:{}", addr.ip(), addr.port()),
         }
     }
 }

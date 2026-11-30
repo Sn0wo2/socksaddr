@@ -1,6 +1,6 @@
 [package]
 name = "socksaddr"
-description = "SOCKS and Xray address encoding and decoding"
+description = "SOCKS and Xray address parsing"
 readme = "README.md"
 version = "0.0.5"
 edition = "2024"
@@ -8,6 +8,7 @@ license = "Apache-2.0"
 repository = "https://github.com/Sn0wo2/socksaddr"
 
 [dependencies]
+hostname-validator = "1.1.1"
 thiserror = "2.0.21"
 
 [lints.rust]
