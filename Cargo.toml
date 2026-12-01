@@ -2,7 +2,7 @@
 name = "socksaddr"
 description = "SOCKS and Xray address parsing"
 readme = "README.md"
-version = "0.0.5"
+version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/Sn0wo2/socksaddr"
